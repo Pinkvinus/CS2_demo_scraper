@@ -133,53 +133,49 @@ def get_watch_demo_url(arg:str):
 
     return single_lookup_html(arg, "/watch/")
 
-def get_players_from_match(html:str):
-    """
-        Takes the html string from a match site and returns a list of tuples. 
-        
-        the tuples describe the players id, username, and ban status. 
-        The list is ordered in terms of teams. Splitting the list in half will
-        reveal the two opposing teams.
+def get_players_from_match(html: str):
+    """Return (Steam ID, name, site ban flag) tuples in scoreboard order.
+
+    The flag describes the account marker shown on CSStats for that row.
     """
     soup = BeautifulSoup(html, 'html.parser')
+    scoreboard = soup.select_one("#match-scoreboard")
+    if scoreboard is None:
+        raise ValueError("CSStats match scoreboard was not found")
 
-    scoreboard = soup.find('table', class_="scoreboard", id="match-scoreboard")
-    teams = scoreboard.find_all('tbody')
-    teams = [teams[0], teams[2]]
+    if scoreboard.name == "table":
+        rows = scoreboard.select(":scope > tbody > tr, :scope > tr")
+        profile_links = ":scope > td a[href]"
+    else:
+        grid = scoreboard.select_one(".msb")
+        if grid is None:
+            raise ValueError("CSStats match scoreboard has an unknown layout")
+        rows = grid.select(".msb-row")
+        profile_links = ".msb-name a[href]"
 
+    profile_path = re.compile(
+        r"(?:https://csstats\.gg)?/player/([0-9]+)(?:/(?:csgo|cs2))?/?(?:[?#].*)?"
+    )
     player_info = []
-
-    for team in teams:
-
-        players = team.find_all('tr')
-
-        #players = list(team.children)
-        for player in players:
-
-            link = player.find('a')
-
-            if link is None or len(link) == 0:
+    for row in rows:
+        for link in row.select(profile_links):
+            profile = profile_path.fullmatch(link["href"])
+            if profile is None:
+                continue
+            if row.name == "tr" and link.find_parent("tr") is not row:
                 continue
 
-            #gets the url from the tag
-            url = link.get('href')
-
-            #gets the id from the url
-            match = re.search(r"/(\d+)$", url)
-            id = match.group(1)
-
-            #gets the username from the span within the link
-            username = link.find('span').text
-
-            isBanned=False
-            if player.get('class') == ['has-banned']:
-                isBanned=True
-
-            #print(f"id: {id}; username: {username}; isbanned: {isBanned}")
-
-            player_info.append((id, username, isBanned))
+            name = link.get_text().strip()
+            if name:
+                is_banned = (
+                    "has-banned" in row.get("class", [])
+                    or row.select_one(".msb-name .pl .banflag") is not None
+                )
+                player_info.append((profile.group(1), name, is_banned))
+                break
     return player_info
-        
+
+
 def get_matches_from_all_matches(html:str):
     """
         Takes the html from the all matches page and returns a list of match hrefs.
